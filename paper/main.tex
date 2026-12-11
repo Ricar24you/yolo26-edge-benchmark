@@ -1,0 +1,215 @@
+\documentclass[runningheads]{llncs}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\emergencystretch=1.5em
+\begin{document}
+
+\title{Performance Analysis of YOLO26 Models for Deployment on Resource-Limited Edge Devices in Security Applications}
+\titlerunning{Performance of YOLO26 on Resource-Limited Edge Devices}
+
+\author{Miguel Angel Lopez Ramirez\orcidID{0000-0001-8681-4854} \and
+C\'esar Lepe Garcia\orcidID{0009-0004-3708-935X} \and
+Ricardo David Valdez Amparo\orcidID{0009-0006-4530-0826} \and
+Andres Carlos Valdez Amparo\orcidID{0009-0001-1075-7977}}
+\authorrunning{M. A. Lopez Ramirez et al.}
+
+\institute{Tecnol\'ogico Nacional de M\'exico / Instituto Tecnol\'ogico de Tijuana, Tijuana, Baja California, Mexico\\
+\email{mlopez@tectijuana.edu.mx}}
+
+\maketitle
+
+\begin{abstract}
+Person detection on low-cost edge hardware is a core building block of distributed video-security systems, but the trade-off between latency, detection quality and energy across boards and numeric precisions is rarely reported under one controlled protocol. We benchmark YOLO26n and YOLO26s at $640\times640$ on three resource-limited platforms (Raspberry Pi~4, NVIDIA Jetson Nano and Arduino UNO~Q) in FP32, FP16 and INT8, giving 18 configurations. All runs share a frozen 100-image COCO val2017 person subset, fixed thresholds, 50 warm-up and 1000 timed inferences, and inference-only timing. Energy is logged with an INA226 sensor and a Raspberry Pi Pico~2~W on the 5~V supply of each board. The fastest and most energy-efficient configuration is YOLO26n FP16 with TensorRT on the Jetson Nano (67.9~ms, 14.7~FPS, 0.59~J per inference), 2.75 times faster than FP32 with identical detections. On the two CPU-only boards FP16 gives no speed-up (UNO~Q) or halves throughput (Raspberry Pi~4), while static INT8 quantization doubles UNO~Q throughput (243~ms for YOLO26n) and halves its energy per inference (0.70~J at 2.6~W), at a cost of 6.6 recall points. The Raspberry Pi~4 is the least efficient board (2.5--12.8~J per inference). INT8 could not run natively on the Jetson Nano's Maxwell GPU. The results give practical guidance on matching model size, precision and board to a security deployment's latency and accuracy budget.
+
+\keywords{Edge AI \and Object detection \and YOLO26 \and Quantization \and TensorRT \and ONNX Runtime \and Energy efficiency \and Video surveillance}
+\end{abstract}
+
+\section{Introduction}
+Video-security systems increasingly run detection on the camera side, so that only events, not raw video, leave the site. On-device inference cuts bandwidth, keeps footage private and keeps working when the network fails. The price is a tight compute and power budget: a board that costs tens of dollars and draws a few watts must still detect people fast enough to be useful.
+
+Single-stage detectors of the YOLO family are the usual choice for this task, and the latest release, YOLO26, targets edge deployment explicitly~\cite{sapkota2025yolo26}. Practitioners still face three coupled choices: model size (nano or small), numeric precision (FP32, FP16 or INT8) and hardware (a general-purpose ARM CPU, a small GPU, or a new low-cost microprocessor board). Published numbers are hard to compare because they use different datasets, thresholds, timing boundaries and power-measurement setups.
+
+This paper reports a controlled benchmark of 18 configurations under one frozen protocol. Our contributions are:
+\begin{enumerate}
+\item Latency, throughput and person-detection precision and recall for YOLO26n and YOLO26s in FP32, FP16 and INT8 on a Raspberry Pi~4, an NVIDIA Jetson Nano and an Arduino UNO~Q, all measured on the same 100-image subset with the same thresholds.
+\item Board power and energy per inference measured with a low-cost INA226 and Raspberry Pi Pico~2~W logger on each board's 5~V supply.
+\item Evidence of where reduced precision helps and where it does not: FP16 only pays off on hardware with native half-precision arithmetic, static INT8 pays off on the UNO~Q's ARM CPU, and INT8 cannot be used on the Jetson Nano's Maxwell GPU.
+\item A reproducible protocol with hashed models, dataset manifest and per-run provenance.
+\end{enumerate}
+
+Sect.~\ref{sec:related} reviews related work, Sect.~\ref{sec:methods} describes the hardware, models and protocol, Sect.~\ref{sec:results} gives the results, Sect.~\ref{sec:discussion} discusses them, Sect.~\ref{sec:limitations} lists limitations and Sect.~\ref{sec:conclusions} concludes.
+
+\section{Related Work}\label{sec:related}
+\textit{YOLO26.} YOLO26 removes Distribution Focal Loss and adds an NMS-free end-to-end head, ProgLoss, small-target-aware label assignment (STAL) and the MuSGD optimizer. Its authors position it for edge and low-power devices and report up to 43\,\% faster CPU inference for the nano model than earlier YOLO versions~\cite{sapkota2025yolo26}. Those figures come from desktop-class or vendor benchmarks, not from the boards studied here.
+
+\textit{Edge benchmarks of YOLO.} YOLOBench compared about 550 YOLO-style detectors on a Raspberry Pi~4 CPU, a Jetson Nano GPU, a Khadas VIM3 NPU and an Intel CPU, and found that the latency-optimal models differ by device; it reported latency only, not energy~\cite{lazarevich2023yolobench}. Alqahtani \textit{et al.} benchmarked YOLOv8, EfficientDet Lite and SSD models on Raspberry Pi~3, 4 and 5 (with and without TPU accelerators) and a Jetson Orin Nano, and measured energy per request~\cite{alqahtani2024benchmarking}. Rey \textit{et al.} studied YOLOv8n and YOLOv8s with post-training INT8 quantization on Jetson Orin Nano, Orin NX and Raspberry Pi~5 for drone applications~\cite{rey2025performance}.
+
+\textit{Gap.} We found no study that evaluates YOLO26 across FP32, FP16 and INT8 on a Raspberry Pi~4, a Jetson Nano and the Arduino UNO~Q, a 2025 board built on the Qualcomm Dragonwing QRB2210~\cite{arduino_unoq}, under one frozen protocol with detection quality and energy measured for every configuration. The Jetson Nano and Raspberry Pi~4 remain widely deployed in existing installations, which makes them relevant baselines despite their age.
+
+\section{Materials and Methods}\label{sec:methods}
+
+\subsection{Hardware and Runtimes}
+Table~\ref{tab:hw} summarizes the three platforms. The Raspberry Pi~4 (Model B Rev~1.4, 4~GB) runs inference on four Cortex-A72 cores (ARMv8.0, no FP16 arithmetic, no dot-product instructions) with ONNX Runtime~1.30.0. The Jetson Nano 2GB Developer Kit, in its 5~W power mode, runs TensorRT~8.2.1.8 (JetPack~4.6.1, L4T~R32.7.1) engines built on the device for its 128-core Maxwell GPU (compute capability 5.3, native FP16, no native INT8~\cite{tensorrt821}). The Arduino UNO~Q (4~GB) uses the four Cortex-A53 cores at 2.0~GHz of its Qualcomm QRB2210~\cite{arduino_unoq} with ONNX Runtime~1.26.0. Both CPU boards use the CPUExecutionProvider inside Docker containers.
+
+\begin{table}[t]
+\centering
+\caption{Platforms and inference runtimes (ORT: ONNX Runtime)}
+\label{tab:hw}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Board & Compute used & Runtime \\
+\midrule
+Raspberry Pi 4 (4 GB) & 4$\times$ Cortex-A72 CPU & ORT 1.30.0 \\
+Jetson Nano 2GB (5 W) & 128-core Maxwell GPU & TensorRT 8.2.1.8 \\
+Arduino UNO Q (4 GB) & 4$\times$ Cortex-A53, 2.0 GHz & ORT 1.26.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Models and Precision Variants}
+We use the pretrained YOLO26n and YOLO26s detectors exported to ONNX with a fixed $640\times640$ input and batch size~1. Each model file is identified by its SHA-256 hash, and every derived variant is a new file with its own hash and provenance record.
+
+\textit{FP32:} the exported ONNX model, unchanged. On the Jetson Nano it is compiled to a TensorRT engine with TF32 disabled and a 512~MiB workspace.
+
+\textit{FP16:} on the CPU boards, weights and activations are converted with ONNX's \texttt{convert\_float\_to\_float16}, keeping FP32 inputs and outputs, so the same file runs on both boards. On the Jetson Nano the engine is built in TensorRT FP16 mode from the FP32 ONNX.
+
+\textit{INT8:} on the CPU boards we apply ONNX Runtime static post-training quantization in QDQ format with MinMax calibration, per-channel weights and signed 8-bit weights and activations. Calibration uses 200 COCO val2017 images drawn with a fixed seed from images outside the evaluation subset. Fully quantizing the graph collapsed all class scores to zero (recall~0), because the final output concatenation joins box coordinates (range 0--690) with sigmoid scores (range 0--1) under a single INT8 scale. We therefore keep only that last concatenation node in FP32. On the Jetson Nano the same 200 images feed TensorRT's MinMax INT8 calibrator.
+
+\subsection{Dataset and Detection Evaluation}
+The evaluation set is a frozen subset of 100 COCO val2017~\cite{lin2014coco} images (seed 26) containing 183 annotated persons. Only the person class is scored, which matches the security use case. Thresholds are fixed for every run: confidence 0.25, NMS IoU 0.50 and IoU 0.50 for matching predictions to ground truth. We report true positives (TP), false positives (FP), false negatives (FN), precision $\mathrm{TP}/(\mathrm{TP}+\mathrm{FP})$ and recall $\mathrm{TP}/(\mathrm{TP}+\mathrm{FN})$. Every FP16 and INT8 variant is evaluated on its own outputs; no metric is copied from FP32.
+
+\subsection{Latency Protocol}
+Each run performs 50 warm-up inferences and then 1000 timed inferences, cycling ten times over the 100 images in a fixed order. Only the inference call is timed: \texttt{session.run()} for ONNX Runtime, and \texttt{execute\_v2()} followed by \texttt{cudaDeviceSynchronize()} for TensorRT. Pre-processing, post-processing and host--device copies are excluded. We report mean latency and $\mathrm{FPS}=1000/\text{latency}$.
+
+\subsection{Energy Measurement}\label{sec:energy}
+An INA226 current and voltage sensor with a shunt resistor marked R001 (1~m$\Omega$) is placed in the 5~V supply line of the board under test. A Raspberry Pi Pico~2~W reads it over I$^2$C and streams samples over USB to a second board that logs them, so logging does not load the board under test. The measured board writes UTC start and end markers, all clocks are NTP-synchronized, and energy is integrated with the trapezoidal rule between the markers. The window includes container start-up and warm-ups. Energy per inference is total window energy divided by the 1000 measured inferences.
+
+The logging firmware converts shunt voltage to current assuming the marked 1~m$\Omega$, but the raw readings (27--51~W) were about ten times higher than the boards' rated envelopes, consistent with an effective shunt of 10~m$\Omega$. All current, power and energy values are therefore scaled by 0.1. The corrected values (2.6--5.2~W) agree with the boards' power ratings, including the 5~W mode of the Jetson Nano. The sensor has no external calibration against a reference meter.
+
+\section{Results}\label{sec:results}
+Table~\ref{tab:results} lists all 18 configurations. Fig.~\ref{fig:speedup} shows the speed-up of each reduced-precision variant and Fig.~\ref{fig:tradeoff} the latency--recall trade-off.
+
+\begin{table}[tb]
+\centering
+\caption{Latency, detection, power and energy of YOLO26 on three edge boards ($640\times640$, batch 1, 1000 timed inferences, 183 ground-truth persons)}
+\label{tab:results}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllrcrrrr@{}}
+\toprule
+Board & Model & Prec. & Lat. (ms) & TP / FP / FN & P & R & Power (W) & J/inf. \\
+\midrule
+\multirow{6}{*}{Raspberry Pi 4} & \multirow{3}{*}{YOLO26n} & FP32 & 388.8 & 137 / 19 / 46 & 0.878 & 0.749 & 4.80 & 3.934 \\
+ &  & FP16 & 822.1 & 137 / 19 / 46 & 0.878 & 0.749 & 5.06 & 4.396 \\
+ &  & INT8 & 455.6 & 125 / 24 / 58 & 0.839 & 0.683 & 5.11 & 2.492 \\
+\cmidrule(l){2-9}
+ & \multirow{3}{*}{YOLO26s} & FP32 & 1083.5 & 151 / 16 / 32 & 0.904 & 0.825 & 4.71 & 12.586 \\
+ &  & FP16 & 2391.0 & 150 / 17 / 33 & 0.898 & 0.820 & 5.11 & 12.842 \\
+ &  & INT8 & 1246.0 & 143 / 29 / 40 & 0.831 & 0.781 & 5.15 & 6.784 \\
+\midrule
+\multirow{6}{*}{Jetson Nano} & \multirow{3}{*}{YOLO26n} & FP32 & 186.8 & 137 / 19 / 46 & 0.878 & 0.749 & 3.46 & 1.083 \\
+ &  & FP16 & \textbf{67.9} & 137 / 19 / 46 & 0.878 & 0.749 & 4.36 & \textbf{0.591} \\
+ &  & INT8$^{a}$ & 204.0 & 135 / 19 / 48 & 0.877 & 0.738 & 3.63 & 1.168 \\
+\cmidrule(l){2-9}
+ & \multirow{3}{*}{YOLO26s} & FP32$^{b}$ & 662.8 & 151 / 16 / 32 & 0.904 & 0.825 & 3.68 & 2.471 \\
+ &  & FP16 & 152.3 & 151 / 16 / 32 & 0.904 & 0.825 & 4.74 & 1.216 \\
+ &  & INT8$^{a}$ & 540.7 & 151 / 16 / 32 & 0.904 & 0.825 & 3.76 & 2.861 \\
+\midrule
+\multirow{6}{*}{Arduino UNO Q} & \multirow{3}{*}{YOLO26n} & FP32 & 501.9 & 137 / 19 / 46 & 0.878 & 0.749 & 2.69 & 1.430 \\
+ &  & FP16 & 495.1 & 137 / 19 / 46 & 0.878 & 0.749 & 2.72 & 1.449 \\
+ &  & INT8 & 243.4 & 125 / 24 / 58 & 0.839 & 0.683 & \textbf{2.64} & 0.698 \\
+\cmidrule(l){2-9}
+ & \multirow{3}{*}{YOLO26s} & FP32 & 1485.6 & 151 / 16 / 32 & 0.904 & 0.825 & 2.88 & 4.503 \\
+ &  & FP16 & 1429.6 & 150 / 17 / 33 & 0.898 & 0.820 & 2.76 & 4.284 \\
+ &  & INT8 & 667.6 & 143 / 29 / 40 & 0.831 & 0.781 & 2.75 & 1.945 \\
+\bottomrule
+\end{tabular}}\\[2pt]
+\parbox{\textwidth}{\scriptsize $^{a}$INT8 requested but not executed natively: TensorRT ran 1 of 97 weighted layers of YOLO26n and 0 of 97 of YOLO26s in INT8; the rest fell back to FP32. $^{b}$Latency measured with the energy logger running at the same time, unlike the other Jetson rows. Power is the mean board input power over the energy window; energy per inference is window energy divided by the 1000 timed inferences (Sect.~\ref{sec:energy}). P: precision; R: recall.}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.72\textwidth]{figures/fig_speedup.pdf}
+\caption{Speed-up of FP16 and INT8 over FP32 per board and model. FP16 pays off only on the Jetson Nano; INT8 only on the Arduino UNO~Q. Hatched bars: INT8 requested but executed almost entirely in FP32.}
+\label{fig:speedup}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.72\textwidth]{figures/fig_tradeoff.pdf}
+\caption{Latency--recall trade-off of the 18 configurations. Points further left and higher are better.}
+\label{fig:tradeoff}
+\end{figure}
+
+\subsection{Latency}
+The Jetson Nano with FP16 is the only configuration above 10~FPS: YOLO26n runs at 67.9~ms (14.7~FPS) and YOLO26s at 152.3~ms (6.6~FPS). FP16 speeds up the Jetson by 2.75 times (n) and 4.35 times (s). Among the CPU boards, the fastest result is YOLO26n INT8 on the UNO~Q at 243.4~ms (4.1~FPS), which beats every Raspberry Pi~4 configuration and the Jetson Nano in FP32.
+
+FP16 behaves differently on the two CPU boards although they run the same FP16 file. On the UNO~Q it matches FP32 (speed-up 1.01 and 1.04); on the Raspberry Pi~4 it is about twice as slow (0.47 and 0.45). INT8 doubles throughput on the UNO~Q (2.06 and 2.23) but is 13--15\,\% slower than FP32 on the Raspberry Pi~4.
+
+\subsection{Detection Quality}
+FP16 preserves detection on all boards: TensorRT FP16 reproduces the FP32 counts exactly, and ONNX FP16 changes at most one detection (YOLO26s, 150 instead of 151 TP). Static INT8 on the CPU boards costs 12~TP for YOLO26n (recall 0.749 to 0.683) and 8~TP for YOLO26s (0.825 to 0.781), and adds 5 and 13 false positives. The Raspberry Pi~4 and UNO~Q give identical counts for every shared ONNX file, which confirms that the evaluation pipeline is deterministic across boards. YOLO26s INT8 (recall 0.781) still detects more persons than YOLO26n FP32 (0.749).
+
+\subsection{Power and Energy}
+Mean board power stays within a narrow band per board: 2.6--2.9~W on the UNO~Q, 3.5--4.7~W on the Jetson Nano and 4.7--5.2~W on the Raspberry Pi~4. On the CPU boards it changes little across precisions, so energy per inference follows latency. The Jetson Nano with YOLO26n FP16 needs the least energy (0.59~J per inference, 1.69 inferences per joule), followed by YOLO26n INT8 on the UNO~Q (0.70~J). For YOLO26s the best are Jetson FP16 (1.22~J) and UNO~Q INT8 (1.95~J). Relative to FP32 on the same board, INT8 cuts energy per inference to 0.49 (n) and 0.43 (s) on the UNO~Q and to 0.63 and 0.54 on the Raspberry Pi~4. FP16 on the Jetson Nano halves it (0.55 and 0.49), although its mean power rises from 3.5--3.7~W to 4.4--4.7~W because the GPU is busier. Every Raspberry Pi~4 configuration needs at least 2.5~J per inference, 4.2 to 10.6 times more than the Jetson Nano FP16 configuration of the same model.
+
+\section{Discussion}\label{sec:discussion}
+\textit{Reduced precision helps only where the hardware executes it natively.} The Jetson Nano's Maxwell GPU has native FP16 arithmetic, and FP16 is its single largest gain (2.75--4.35 times) with no loss in detection. The Cortex-A72 of the Raspberry Pi~4 has no FP16 arithmetic, so half-precision work must be converted or emulated, and the FP16 model runs about twice as slow. The UNO~Q, with the same FP16 file, shows neither gain nor loss. Conversely, the Maxwell GPU has no native INT8 path~\cite{tensorrt821}: TensorRT chose FP32 kernels for 96 of 97 layers of YOLO26n and all 97 of YOLO26s, so INT8 is not a usable option on this board.
+
+\textit{INT8 is the best option for the low-cost ARM board.} On the UNO~Q, static INT8 doubles throughput and halves energy per inference, at the lowest power of the study (2.6--2.8~W). The Cortex-A53 has no dot-product instructions either, so the gain likely comes from ONNX Runtime's 8-bit integer kernels and smaller memory traffic; we did not profile the kernels. The same INT8 file is slower than FP32 on the Raspberry Pi~4. Because the Pi~4 ran with an active under-voltage and throttling flag (Sect.~\ref{sec:limitations}), we cannot separate a hardware effect from a power-supply effect there.
+
+\textit{Accuracy cost of INT8 and choice of model.} Post-training INT8 cost 4.4--6.6 recall points on the CPU boards. In a security application a missed person usually matters more than a false alarm. YOLO26s INT8 on the UNO~Q (667.6~ms, recall 0.781) finds more persons than YOLO26n FP32 on the same board (501.9~ms, recall 0.749) at 1.33 times its latency, and runs 2.2 times faster than YOLO26s FP32. A deployment that needs about 2~FPS on the UNO~Q can choose YOLO26n FP32 or FP16 (recall 0.749) or YOLO26n INT8 at 4.1~FPS (recall 0.683). A deployment that needs the highest recall at interactive rates would choose YOLO26s FP16 on the Jetson Nano (6.6~FPS, recall 0.825).
+
+\textit{A quantization pitfall.} Full INT8 quantization of the YOLO26 graph silently produced zero detections, because the output tensor mixes pixel-scale box coordinates and 0--1 scores. Keeping a single output node in FP32 fixed it. Practitioners quantizing end-to-end detectors should check output-tensor ranges before trusting a calibrated model.
+
+\textit{Practical guidance.} For person detection above 5~FPS, only the Jetson Nano with FP16 qualifies among the boards studied. For low-rate monitoring (one to four frames per second) the UNO~Q with INT8 is a viable low-cost option. The Raspberry Pi~4 should run FP32 unless its power supply is fixed and INT8 is re-measured.
+
+\section{Limitations}\label{sec:limitations}
+\begin{enumerate}
+\item \textit{Power calibration.} Absolute power relies on a factor-of-ten shunt correction and has no calibration against a reference meter. Comparisons within the study do not depend on this factor.
+\item \textit{Energy window.} The window includes container start-up and warm-ups, and its length relative to the 1000 timed inferences varies from 1.00 to 1.64 times across runs. Energy per inference is therefore an upper bound on inference-only energy, especially for the short Jetson FP16 runs.
+\item \textit{Raspberry Pi~4 power supply.} All Raspberry Pi~4 runs report under-voltage and throttling (flag 0x50005). FP16 and INT8 latencies may be affected more than the FP32 baseline, which limits the comparison between precisions on that board.
+\item \textit{Runtime versions.} The Raspberry Pi~4 uses ONNX Runtime 1.30.0 and the UNO~Q 1.26.0.
+\item \textit{Simultaneous measurements.} Some latency runs were recorded with the energy logger active (Jetson YOLO26s FP32, Raspberry Pi~4 INT8) and the others separately.
+\item \textit{Evaluation set.} 100 images, 183 persons, one class and fixed thresholds. Precision and recall at one operating point are not mAP, and differences of one or two detections are within noise.
+\item \textit{Repetitions.} Each configuration is the mean of 1000 inferences from one run; run-to-run variation was not measured.
+\end{enumerate}
+
+\section{Conclusions and Future Work}\label{sec:conclusions}
+We benchmarked YOLO26n and YOLO26s in FP32, FP16 and INT8 on a Raspberry Pi~4, a Jetson Nano 2GB and an Arduino UNO~Q under one frozen protocol. TensorRT FP16 on the Jetson Nano was the fastest configuration (67.9~ms for YOLO26n, 152.3~ms for YOLO26s), with no loss in detection and the lowest energy per inference (0.59~J and 1.22~J). On the UNO~Q, static INT8 doubled throughput (243.4~ms for YOLO26n) and halved energy per inference (0.70~J at 2.6~W), at a cost of 4.4--6.6 recall points. The Raspberry Pi~4 was the slowest and least efficient board. FP16 gave no gain on either CPU board, and INT8 had no native path on the Jetson Nano. The choice of precision must therefore follow the arithmetic the hardware supports natively, not the model size alone.
+
+Future work: calibrate the INA226 against a reference meter; repeat the Raspberry Pi~4 runs with a compliant power supply; measure inference-only energy windows; evaluate quantization-aware training to recover INT8 recall; test the UNO~Q's Adreno GPU and newer boards with INT8 support such as the Jetson Orin Nano; and extend the evaluation to full mAP on a larger security-specific dataset.
+
+\begin{thebibliography}{8}
+\bibitem{sapkota2025yolo26}
+Sapkota, R., Cheppally, R.H., Sharda, A., Karkee, M.: YOLO26: Key architectural enhancements and performance benchmarking for real-time object detection. arXiv preprint arXiv:2509.25164 (2025)
+
+\bibitem{lazarevich2023yolobench}
+Lazarevich, I., Grimaldi, M., Khan, S., Sah, R.K.S., Mitra, S.: YOLOBench: Benchmarking efficient object detectors on embedded systems. arXiv preprint arXiv:2307.13901 (2023)
+
+\bibitem{alqahtani2024benchmarking}
+Alqahtani, D.K., Cheema, A., Toosi, A.N.: Benchmarking deep learning models for object detection on edge computing devices. arXiv preprint arXiv:2409.16808 (2024)
+
+\bibitem{rey2025performance}
+Rey, L., Bernardos, A.M., Dobrzycki, A.D., Carrami\~nana, D., Bergesio, L., Besada, J.A., Casar, J.R.: A performance analysis of You Only Look Once models for deployment on constrained computational edge devices in drone applications. Electronics \textbf{14}(3), 638 (2025)
+
+\bibitem{arduino_unoq}
+Arduino: UNO Q documentation, \url{https://docs.arduino.cc/hardware/uno-q/}, last accessed 2026/12/08
+
+\bibitem{tensorrt821}
+NVIDIA: TensorRT 8.2.1 support matrix, \url{https://docs.nvidia.com/deeplearning/tensorrt/archives/tensorrt-821/support-matrix/index.html}, last accessed 2026/12/08
+
+\bibitem{lin2014coco}
+Lin, T.Y., Maire, M., Belongie, S., Hays, J., Perona, P., Ramanan, D., Doll\'ar, P., Zitnick, C.L.: Microsoft COCO: Common objects in context. In: Computer Vision -- ECCV 2014. LNCS, vol.~8693, pp. 740--755. Springer, Cham (2014)
+\end{thebibliography}
+
+\end{document}

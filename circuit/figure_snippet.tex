@@ -1,0 +1,9 @@
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_power_setup.pdf}
+\caption{Power measurement setup. An INA226 with a shunt (marked R001) is placed
+in the +5~V supply line of the device under test. A Raspberry Pi Pico~2~W reads the
+sensor over I$^2$C (GP4/GP5, address 0x40) and streams samples over USB to a
+separate logging host, which adds NTP-synchronized UTC timestamps.}
+\label{fig:power_setup}
+\end{figure}

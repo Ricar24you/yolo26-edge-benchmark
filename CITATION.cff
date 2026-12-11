@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use this code or data, please cite the paper below."
+title: "YOLO26 edge benchmark: code and data"
+authors:
+  - family-names: "Lopez Ramirez"
+    given-names: "Miguel Angel"
+    orcid: "https://orcid.org/0000-0001-8681-4854"
+  - family-names: "Lepe Garcia"
+    given-names: "César"
+    orcid: "https://orcid.org/0009-0004-3708-935X"
+  - family-names: "Valdez Amparo"
+    given-names: "Ricardo David"
+    orcid: "https://orcid.org/0009-0006-4530-0826"
+  - family-names: "Valdez Amparo"
+    given-names: "Andres Carlos"
+    orcid: "https://orcid.org/0009-0001-1075-7977"
+preferred-citation:
+  type: conference-paper
+  title: "Performance Analysis of YOLO26 Models for Deployment on Resource-Limited Edge Devices in Security Applications"
+  authors:
+    - family-names: "Lopez Ramirez"
+      given-names: "Miguel Angel"
+    - family-names: "Lepe Garcia"
+      given-names: "César"
+    - family-names: "Valdez Amparo"
+      given-names: "Ricardo David"
+    - family-names: "Valdez Amparo"
+      given-names: "Andres Carlos"
+  conference:
+    name: "AIQC'26: Seminar on AI and Quantum Computing 2026"
+    city: "Tijuana"
+    country: "MX"
+  year: 2026
