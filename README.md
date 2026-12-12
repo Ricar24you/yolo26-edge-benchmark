@@ -82,3 +82,7 @@ Miguel Angel Lopez Ramirez, Cesar Lepe Garcia, Ricardo David Valdez Amparo, Andr
 Tecnologico Nacional de Mexico / Instituto Tecnologico de Tijuana.
 
 Corresponding author: Miguel Angel Lopez Ramirez (ORCID 0000-0001-8681-4854).
+
+## License
+- Code (`*.py`, `*.sh`): [MIT](LICENSE).
+- Data, figures and paper (`results/`, `circuit/`, `paper/`): [CC BY 4.0](LICENSE-DATA.md).

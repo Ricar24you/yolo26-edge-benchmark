@@ -1,5 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this code or data, please cite the paper below."
+license: MIT
 title: "YOLO26 edge benchmark: code and data"
 authors:
   - family-names: "Lopez Ramirez"
